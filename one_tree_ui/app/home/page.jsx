@@ -5,11 +5,11 @@ import HomePageContent from "./HomePageContent.jsx";
 // import { useUser } from "@clerk/nextjs";
 
 export default async function HomePage() {
-  const { userId, getToken } = await auth();
+  const { userId, isAuthenticated, redirectToSignIn, getToken } = await auth();
   console.log("User ID:", userId);
-
-  if (!userId) {
-    return <div>Not signed in</div>;
+  if (!isAuthenticated) {
+    redirectToSignIn();
+    return;
   }
   //   dont use this in client components as it contains meta data, use useUser instead
   //   use auth() if we only need userId
