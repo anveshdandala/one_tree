@@ -3,7 +3,10 @@ import { prisma } from "../config/prisma.js";
 
 export async function requireAuth(req, res, next) {
   const token = req.headers.authorization?.split(" ")[1];
-  if (!token) return res.status(401).json({ error: "No token" });
+  if (!token) {
+    console.warn("Upload request rejected: missing Bearer token", req.method, req.originalUrl);
+    return res.status(401).json({ error: "No token" });
+  }
 
   try {
     const payload = await verifyToken(token, {
@@ -12,7 +15,7 @@ export async function requireAuth(req, res, next) {
     req.clerkUserId = payload.sub;
     next();
   } catch (e) {
-    console.log("Auth error:", e.message);
+    console.warn("Auth error:", e.message);
     res.status(401).json({ error: "Invalid token" });
   }
 }

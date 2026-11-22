@@ -2,6 +2,9 @@
 import { type RefObject, useRef } from "react";
 import { ThemeToggle } from "../components/themes/ToggleWrapper";
 import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
+import ArchitectureView from "../components/notes/ArchitectureView";
+import FeaturesGrid from "../components/notes/FeaturesGrid";
+import VisualGraphDemo from "../components/notes/VisualGraphDemo";
 
 export default function Home() {
   const demoRef = useRef<HTMLDivElement | null>(null);
@@ -106,11 +109,11 @@ export default function Home() {
         </main>
 
         <div ref={demoRef} className="scroll-mt-10" />
-        {/* VisualGraphDemo*/}
+        <VisualGraphDemo />
 
-        {/* FeaturesGrid */}
+        <FeaturesGrid />
 
-        {/* ArchitectureView */}
+        <ArchitectureView />
 
         <footer className="border-t border-canvas-border bg-canvas-secondary px-4 py-12 transition-colors duration-250 sm:px-6 lg:px-8">
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 md:flex-row">
@@ -130,5 +133,4 @@ export default function Home() {
       </div>
   );
 }
-
 

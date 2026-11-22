@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 export async function GET(_request, { params }) {
   const { getToken } = await auth();
   const token = await getToken();
+  console.log("Token in GET:", token);
   const { path } = await params; // ← await params
 
   const res = await fetch(`${process.env.API_URL}/api/${path.join("/")}`, {
@@ -19,15 +20,18 @@ export async function POST(request, { params }) {
   const token = await getToken();
   const { path } = await params; // ← await params
 
-  const body = await request.json(); // ← also fix this, was passing object not string
+  const contentType = request.headers.get("content-type") || "";
+  const body = contentType.includes("multipart/form-data")
+    ? await request.arrayBuffer()
+    : JSON.stringify(await request.json());
 
   const res = await fetch(`${process.env.API_URL}/api/${path.join("/")}`, {
     method: "POST",
     headers: {
-      "Content-Type": "application/json",
+      "Content-Type": contentType,
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify(body), // ← stringify it
+    body,
   });
 
   const data = await res.json();
@@ -70,4 +74,3 @@ export async function DELETE(_request, { params }) {
   const data = await res.json();
   return NextResponse.json(data);
 }
-

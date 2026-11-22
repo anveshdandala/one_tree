@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, use } from "react";
 import Link from "next/link";
 import { Plus, X, ExternalLink, CheckCircle2, Circle } from "lucide-react";
 import {
@@ -222,11 +222,7 @@ function convertBranchesToFlow(branches = []) {
 
   return { flowNodes, flowEdges };
 }
-
-function openNote(node) {
-  const router = useRouter();
-  router.push(`/home/notes/${node.id}`);
-}
+  
 
 export default function HomePageContent({ branches = [] }) {
   const [isAddBranchOpen, setIsAddBranchOpen] = useState(false);
@@ -239,9 +235,16 @@ export default function HomePageContent({ branches = [] }) {
     color: ACCENT_COLORS[0],
     icon: "",
   });
-
+  const router = useRouter();
   const { user } = useUser();
   console.log('clerk sent user data', user);
+
+  useEffect(() => {
+    window.localStorage.setItem("onetree-branches", JSON.stringify(branchList));
+  }, [branchList]);
+//   function openNote(node) {
+//   router.push(`/home/notes/${node.id}`);
+// }
 
   // Sub-node creation state
   const [nodeDraft, setNodeDraft] = useState({
@@ -258,6 +261,19 @@ export default function HomePageContent({ branches = [] }) {
     () => convertBranchesToFlow(branchList),
     [branchList],
   );
+  const onNodeClick = useCallback((event, node) => {
+    setSelectedNode(node.data.node);
+  }, []);
+
+  const openNote = useCallback((node) => {
+    router.push(`/home/notes/${node.id}`);
+  }, [router]);
+
+  useEffect(() => {
+    if (selectedNode) {
+      openNote(selectedNode);
+    }
+  }, [selectedNode, openNote]);
 
   const [nodes, setNodes] = useState(initialFlow.flowNodes);
   const [edges, setEdges] = useState(initialFlow.flowEdges);
