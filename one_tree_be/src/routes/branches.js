@@ -6,9 +6,16 @@ import {
   addNodeToBranch,
   toggleNode,
 } from "../controllers/branch.controller.js";
-import {uploadFile} from "../controllers/nodeController.js";
+import {
+  getNode,
+  uploadFile,
+  saveNodeData,
+} from "../controllers/nodeController.js";
+import { requireAuth } from "../middlewares/requireAuth.js";
 
 const router = Router();
+router.use(requireAuth);
+
 const upload = multer({ storage: multer.memoryStorage() });
 const parseUpload = (req, res, next) => {
   upload.single("file")(req, res, (error) => {
@@ -23,6 +30,9 @@ const parseUpload = (req, res, next) => {
 router.get("/", getBranches);
 router.post("/", addBranch);
 router.post("/:branchId/nodes", addNodeToBranch);
+router.get("/nodes/:nodeId", getNode);
 router.patch("/nodes/:nodeId/toggle", toggleNode);
+router.patch("/nodes/:nodeId/save", saveNodeData);
 router.post("/nodes/:nodeId/upload", parseUpload, uploadFile);
+
 export default router;

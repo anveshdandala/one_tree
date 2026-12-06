@@ -6,8 +6,11 @@ export async function addBranch(req, res) {
   if (!title) {
     return res.status(400).json({ error: "Title is required." });
   }
+  if (!req.clerkUserId) {
+    return res.status(401).json({ error: "Authentication required." });
+  }
   console.log("Creating branch with data:", req.body);
-  console.log("Authenticated user ID:", req.clerkUserId);
+  console.log("Authenticated Clerk subject:", req.clerkUserId);
   let dbUser;
   try {
     dbUser = await prisma.user.findUnique({
@@ -45,6 +48,10 @@ export async function addBranch(req, res) {
 }
 
 export async function getBranches(req, res) {
+  if (!req.clerkUserId) {
+    return res.status(401).json({ error: "Authentication required." });
+  }
+
   try {
     let dbUser = await prisma.user.findUnique({
       where: { clerkId: req.clerkUserId },
@@ -80,10 +87,21 @@ export async function addNodeToBranch(req, res) {
   if (!title) {
     return res.status(400).json({ error: "Title is required." });
   }
+  if (!req.clerkUserId) {
+    return res.status(401).json({ error: "Authentication required." });
+  }
 
   try {
-    const branch = await prisma.branch.findUnique({
-      where: { id: branchId },
+    const dbUser = await prisma.user.findUnique({
+      where: { clerkId: req.clerkUserId },
+    });
+
+    if (!dbUser) {
+      return res.status(404).json({ error: "User not found. Call /sync first." });
+    }
+
+    const branch = await prisma.branch.findFirst({
+      where: { id: branchId, userId: dbUser.id },
     });
 
     if (!branch) {
@@ -111,9 +129,21 @@ export async function addNodeToBranch(req, res) {
 export async function toggleNode(req, res) {
   const { nodeId } = req.params;
 
+  if (!req.clerkUserId) {
+    return res.status(401).json({ error: "Authentication required." });
+  }
+
   try {
-    const node = await prisma.node.findUnique({
-      where: { id: nodeId },
+    const dbUser = await prisma.user.findUnique({
+      where: { clerkId: req.clerkUserId },
+    });
+
+    if (!dbUser) {
+      return res.status(404).json({ error: "User not found. Call /sync first." });
+    }
+
+    const node = await prisma.node.findFirst({
+      where: { id: nodeId, branch: { userId: dbUser.id } },
     });
 
     if (!node) {

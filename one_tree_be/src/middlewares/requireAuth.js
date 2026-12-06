@@ -1,10 +1,11 @@
 import { verifyToken } from "@clerk/backend";
-import { prisma } from "../config/prisma.js";
-
 export async function requireAuth(req, res, next) {
-  const token = req.headers.authorization?.split(" ")[1];
+  const authorization = req.headers.authorization;
+  const token = authorization?.startsWith("Bearer ")
+    ? authorization.slice("Bearer ".length).trim()
+    : undefined;
   if (!token) {
-    console.warn("Upload request rejected: missing Bearer token", req.method, req.originalUrl);
+    console.warn("Auth rejected: missing Bearer token", req.method, req.originalUrl);
     return res.status(401).json({ error: "No token" });
   }
 
@@ -13,6 +14,7 @@ export async function requireAuth(req, res, next) {
       secretKey: process.env.CLERK_SECRET_KEY,
     });
     req.clerkUserId = payload.sub;
+    console.log("Auth verified for Clerk subject:", payload.sub);
     next();
   } catch (e) {
     console.warn("Auth error:", e.message);

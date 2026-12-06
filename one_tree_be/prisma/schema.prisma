@@ -16,7 +16,7 @@ datasource db {
 // clerkId  → Clerk's external id (lookup key)
 // id       → your internal UUID (used everywhere else)
 // =========================================================
-  id         Str
+model User {
   id          String   @id @default(uuid())
   clerkId     String   @unique
   createdAt   DateTime @default(now())
@@ -86,6 +86,7 @@ model Node {
 
   resources   Resource[]
   tags        NodeTag[]
+  files       File[]
 
   @@map("nodes")
 }

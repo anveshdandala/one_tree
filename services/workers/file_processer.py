@@ -1,98 +1,193 @@
 import asyncio
-import os
 import io
+import os
+from pathlib import Path
+from typing import Optional
+
+import psycopg2
 import pymupdf
 import requests
-import psycopg2
-from psycopg2.extras import RealDictCursor
+from dotenv import load_dotenv
+from psycopg2.extras import RealDictCursor, execute_values
 
-DATABASE_URL = os.getenv("DATABASE_URL")
+_BASE_DIR = Path(__file__).resolve().parents[2]
+for _env_path in (
+    _BASE_DIR / "services" / ".env",
+    _BASE_DIR / "one_tree_be" / ".env",
+    _BASE_DIR / ".env",
+):
+    if _env_path.exists():
+        load_dotenv(_env_path, override=False)
 
-def simple_token_splitter(text: str, max_chars: int = 2000):
-    return [text[i:i + max_chars] for i in range(0, len(text), max_chars)]
 
-async def process_single_file(file_record):
-    file_id = file_record["id"]
-    cloud_url = file_record["cloudUrl"]
-    
-    conn = psycopg2.connect(DATABASE_URL)
-    cursor = conn.cursor()
+def get_database_url() -> str:
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        raise RuntimeError("DATABASE_URL is not configured for file processor worker.")
+    return database_url
 
+
+def simple_token_splitter(text: str, max_chars: int = 2000) -> list[str]:
+    return [text[i : i + max_chars] for i in range(0, len(text), max_chars) if text[i : i + max_chars].strip()]
+
+
+def claim_pending_file_for_node(node_id: str) -> Optional[dict]:
+    """Atomically claim the oldest PENDING file under the given node."""
+    conn = psycopg2.connect(get_database_url())
     try:
-        print(f"Starting processing: fileId={file_id}, cloudUrl={cloud_url}", flush=True)
-        
-        # 1. Mark as PROCESSING (Atomic lock concept)
-        cursor.execute("UPDATE files SET status = 'PROCESSING' WHERE id = %s", (file_id,))
-        conn.commit()
-
-        # 2. Download from R2
-        response = requests.get(cloud_url, timeout=30)
-        if response.status_code != 200:
-            raise Exception(f"Failed to download from cloud URL: HTTP {response.status_code}")
-
-        pdf_bytes = io.BytesIO(response.content)
-
-        # 3. Parse PDF with PyMuPDF
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-        full_text = "".join([page.get_text() for page in doc])
-
-        if not full_text.strip():
-            raise Exception("PDF contains no extractable text")
-
-        # 4. Chunk text
-        chunks = simple_token_splitter(full_text)
-
-        # 5. Insert Chunks
-        for index, chunk_content in enumerate(chunks):
+        with conn.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
                 """
-                INSERT INTO chunks (id, "fileId", "chunkIndex", content, "createdAt") 
-                VALUES (gen_random_uuid(), %s, %s, %s, NOW())
+                UPDATE files
+                SET status = 'PROCESSING'
+                WHERE id = (
+                    SELECT id
+                    FROM files
+                    WHERE "nodeId" = %s AND status = 'PENDING'
+                    ORDER BY "createdAt" ASC
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                )
+                RETURNING id, "nodeId", filename, "cloudUrl"
                 """,
-                (file_id, index, chunk_content)
-            )
-
-        # 6. Mark as PROCESSED
-        cursor.execute("UPDATE files SET status = 'PROCESSED' WHERE id = %s", (file_id,))
-        conn.commit()
-        print(f"Successfully processed: fileId={file_id}, chunks={len(chunks)}", flush=True)
-
-    except Exception as e:
-        print(f"Error processing: fileId={file_id}, error={str(e)}", flush=True)
-        # Mark as FAILED so it doesn't get stuck in processing loop
-        conn.rollback()
-        cursor.execute("UPDATE files SET status = 'FAILED' WHERE id = %s", (file_id,))
-        conn.commit()
-    
-    finally:
-        cursor.close()
-        conn.close()
-
-async def poll_database_queue():
-    """Background worker loop that checks for PENDING files every 5 seconds."""
-    print("🚀 Python background queue worker started...")
-    while True:
-        try:
-            conn = psycopg2.connect(DATABASE_URL)
-            cursor = conn.cursor(cursor_factory=RealDictCursor)
-
-            # Fetch the oldest PENDING file
-            cursor.execute(
-                "SELECT id, \"cloudUrl\" FROM files WHERE status = 'PENDING' ORDER BY \"createdAt\" ASC LIMIT 1"
+                (node_id,),
             )
             file_record = cursor.fetchone()
-            
-            cursor.close()
+        conn.commit()
+        return dict(file_record) if file_record else None
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def process_file_sync(file_record: dict) -> int:
+    """Download a PDF, extract and chunk text, persist chunks, and mark status."""
+    file_id = file_record["id"]
+    cloud_url = file_record["cloudUrl"]
+    database_url = get_database_url()
+
+    print(f"Starting background processing: fileId={file_id}, nodeId={file_record.get('nodeId')}", flush=True)
+
+    try:
+        response = requests.get(cloud_url, timeout=30)
+        if response.status_code != 200:
+            raise RuntimeError(f"Failed to download from cloud URL: HTTP {response.status_code}")
+
+        with pymupdf.open(stream=io.BytesIO(response.content), filetype="pdf") as doc:
+            full_text = "\n".join(page.get_text() for page in doc)
+
+        if not full_text.strip():
+            raise ValueError("PDF contains no extractable text")
+
+        chunks = simple_token_splitter(full_text)
+        if not chunks:
+            raise ValueError("PDF produced no non-empty chunks")
+
+        conn = psycopg2.connect(database_url)
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute('DELETE FROM chunks WHERE "fileId" = %s', (file_id,))
+                execute_values(
+                    cursor,
+                    'INSERT INTO chunks (id, "fileId", "chunkIndex", content, "createdAt") VALUES %s',
+                    [(file_id, index, chunk_content) for index, chunk_content in enumerate(chunks)],
+                    template="(gen_random_uuid(), %s, %s, %s, NOW())",
+                )
+                cursor.execute("UPDATE files SET status = 'PROCESSED' WHERE id = %s", (file_id,))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
             conn.close()
 
-            if file_record:
-                print(f"Pending file found: fileId={file_record['id']}", flush=True)
-                # Process the file asynchronously
-                await process_single_file(file_record)
-            else:
-                # No pending files, sleep for 5 seconds to save CPU
-                await asyncio.sleep(5)
+        print(f"Successfully processed: fileId={file_id}, chunks={len(chunks)}", flush=True)
+        return len(chunks)
 
-        except Exception as e:
-            print(f"Worker polling error: {str(e)}", flush=True)
-            await asyncio.sleep(5)
+    except Exception as exc:
+        print(f"Error processing: fileId={file_id}, error={exc}", flush=True)
+        conn = psycopg2.connect(database_url)
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute("UPDATE files SET status = 'FAILED' WHERE id = %s", (file_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        return 0
+
+
+async def process_node_files(node_id: str) -> None:
+    """Process all PENDING files under a single accessed node."""
+    while True:
+        file_record = await asyncio.to_thread(claim_pending_file_for_node, node_id)
+        if not file_record:
+            break
+        await asyncio.to_thread(process_file_sync, file_record)
+
+
+class NodeWorkerManager:
+    """Manages an in-process async queue of accessed nodes for background file processing."""
+
+    def __init__(self) -> None:
+        self._queue: Optional[asyncio.Queue[str]] = None
+        self._queued_nodes: set[str] = set()
+        self._task: Optional[asyncio.Task] = None
+
+    def _ensure_queue(self) -> asyncio.Queue[str]:
+        if self._queue is None:
+            self._queue = asyncio.Queue()
+        return self._queue
+
+    def enqueue(self, node_id: str) -> bool:
+        if node_id in self._queued_nodes:
+            return False
+        queue = self._ensure_queue()
+        self._queued_nodes.add(node_id)
+        queue.put_nowait(node_id)
+        return True
+
+    async def _run(self) -> None:
+        queue = self._ensure_queue()
+        print("Background node file worker started...", flush=True)
+        while True:
+            node_id = await queue.get()
+            self._queued_nodes.discard(node_id)
+            try:
+                await process_node_files(node_id)
+            except Exception as exc:
+                print(f"Worker error for node {node_id}: {exc}", flush=True)
+            finally:
+                queue.task_done()
+
+    def start(self) -> None:
+        if self._task is None or self._task.done():
+            self._ensure_queue()
+            self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+        self._task = None
+        self._queue = None
+        self._queued_nodes.clear()
+
+
+worker_manager = NodeWorkerManager()
+
+
+def enqueue_node(node_id: str) -> bool:
+    return worker_manager.enqueue(node_id)
+
+
+def start_worker() -> None:
+    worker_manager.start()
+
+
+async def stop_worker() -> None:
+    await worker_manager.stop()

@@ -5,12 +5,14 @@ import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import ArchitectureView from "../components/notes/ArchitectureView";
 import FeaturesGrid from "../components/notes/FeaturesGrid";
 import VisualGraphDemo from "../components/notes/VisualGraphDemo";
+import { useRouter } from "next/navigation";
 
 export default function Home() {
   const demoRef = useRef<HTMLDivElement | null>(null);
   const scrollToSection = (elementRef: RefObject<HTMLDivElement | null>) => {
     elementRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  const router = useRouter();
 
   return (
 
@@ -82,10 +84,12 @@ export default function Home() {
               <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
                 <button
                   type="button"
-                  onClick={() => scrollToSection(demoRef)}
+                  onClick={() => {
+                      router.push("/home");
+                  }}
                   className="w-full border-2 border-canvas-inverse-bg bg-canvas-inverse-bg px-6 py-3 text-xs font-bold uppercase tracking-widest text-canvas-inverse-text transition-all duration-200 hover:opacity-85 sm:w-auto"
                 >
-                  Interactive Sandbox
+                  try it out
                 </button>
                 <Show when="signed-out">
                   <SignUpButton mode="modal" forceRedirectUrl="/home">

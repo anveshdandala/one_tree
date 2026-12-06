@@ -1,5 +1,6 @@
 "use client";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   ReactFlow,
   Background,
@@ -226,6 +227,17 @@ export default function HomeGraph({
   onConnectEdges,
   onNodesDragStop,
 }) {
+  const router = useRouter();
+  const handleSelectNode = useCallback(
+    (nodeId) => {
+      if (onSelectNode) {
+        onSelectNode(nodeId);
+        return;
+      }
+      router.push(`/home/notes/${nodeId}`);
+    },
+    [onSelectNode, router],
+  );
   const [isAddBranchOpen, setIsAddBranchOpen] = useState(false);
   const [newBranchTitle, setNewBranchTitle] = useState("");
   const [newBranchColor, setNewBranchColor] = useState(ACCENT_COLORS[0].hex);
@@ -452,12 +464,12 @@ export default function HomeGraph({
                 data: {
                   ...n.data,
                   onToggle: onToggleNode,
-                  onClick: onSelectNode,
+                  onClick: handleSelectNode,
                 },
               }
             : n,
       ),
-    [nodes, handleAddNodeTrigger, onToggleNode, onSelectNode],
+    [nodes, handleAddNodeTrigger, onToggleNode, handleSelectNode],
   );
 
   const handleBranchSubmit = useCallback(
@@ -515,7 +527,7 @@ export default function HomeGraph({
           onNodeDragStop={handleNodeDragStop}
           onNodeClick={(_, node) => {
             if (node.type === "stepNode") {
-              onSelectNode?.(node.id.replace("node-", ""));
+              handleSelectNode(node.id.replace("node-", ""));
             }
           }}
           onConnect={onEdgeConnect}
