@@ -67,7 +67,7 @@ model Node {
   title       String
   description String?     // short explanation shown on graph
   content     String?     // full markdown canvas (the node workspace)
-
+  summary     String?     // combined data of files and content of the node
   isCompleted Boolean     @default(false)
   completedAt DateTime?
 

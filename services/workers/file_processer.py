@@ -7,17 +7,22 @@ from typing import Optional
 import psycopg2
 import pymupdf
 import requests
-from dotenv import load_dotenv
 from psycopg2.extras import RealDictCursor, execute_values
 
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
+
 _BASE_DIR = Path(__file__).resolve().parents[2]
-for _env_path in (
-    _BASE_DIR / "services" / ".env",
-    _BASE_DIR / "one_tree_be" / ".env",
-    _BASE_DIR / ".env",
-):
-    if _env_path.exists():
-        load_dotenv(_env_path, override=False)
+if load_dotenv is not None:
+    for _env_path in (
+        _BASE_DIR / "services" / ".env",
+        _BASE_DIR / "one_tree_be" / ".env",
+        _BASE_DIR / ".env",
+    ):
+        if _env_path.exists():
+            load_dotenv(_env_path, override=False)
 
 
 def get_database_url() -> str:
@@ -29,6 +34,53 @@ def get_database_url() -> str:
 
 def simple_token_splitter(text: str, max_chars: int = 2000) -> list[str]:
     return [text[i : i + max_chars] for i in range(0, len(text), max_chars) if text[i : i + max_chars].strip()]
+
+
+def build_node_summary(node_content: Optional[str], file_texts: list[str]) -> Optional[str]:
+    """Combine raw node text content and extracted text from processed files."""
+    parts: list[str] = []
+    if node_content and node_content.strip():
+        parts.append(node_content.replace("\r\n", "\n").strip())
+
+    for text in file_texts:
+        if text and text.strip():
+            parts.append(text.replace("\r\n", "\n").strip())
+
+    return "\n\n".join(parts) if parts else None
+
+
+def update_node_summary_in_cursor(cursor, node_id: str) -> Optional[str]:
+    """Recompute and persist nodes.summary from node content and PROCESSED file chunks."""
+    cursor.execute("SELECT content FROM nodes WHERE id = %s", (node_id,))
+    node_row = cursor.fetchone()
+    if not node_row:
+        return None
+
+    node_content = node_row[0]
+
+    cursor.execute(
+        """
+        SELECT f.id, c.content
+        FROM files f
+        JOIN chunks c ON c."fileId" = f.id
+        WHERE f."nodeId" = %s AND f.status = 'PROCESSED'
+        ORDER BY f."createdAt" ASC, c."chunkIndex" ASC
+        """,
+        (node_id,),
+    )
+
+    chunks_by_file: dict[str, list[str]] = {}
+    for file_id, chunk_content in cursor.fetchall():
+        chunks_by_file.setdefault(file_id, []).append(chunk_content)
+
+    file_texts = ["".join(file_chunks) for file_chunks in chunks_by_file.values()]
+    summary = build_node_summary(node_content, file_texts)
+
+    cursor.execute(
+        'UPDATE nodes SET summary = %s, "updatedAt" = NOW() WHERE id = %s',
+        (summary, node_id),
+    )
+    return summary
 
 
 def claim_pending_file_for_node(node_id: str) -> Optional[dict]:
@@ -63,12 +115,13 @@ def claim_pending_file_for_node(node_id: str) -> Optional[dict]:
 
 
 def process_file_sync(file_record: dict) -> int:
-    """Download a PDF, extract and chunk text, persist chunks, and mark status."""
+    """Download a PDF, extract and chunk text, persist chunks, update node summary, and mark status."""
     file_id = file_record["id"]
+    node_id = file_record.get("nodeId")
     cloud_url = file_record["cloudUrl"]
     database_url = get_database_url()
 
-    print(f"Starting background processing: fileId={file_id}, nodeId={file_record.get('nodeId')}", flush=True)
+    print(f"Starting background processing: fileId={file_id}, nodeId={node_id}", flush=True)
 
     try:
         response = requests.get(cloud_url, timeout=30)
@@ -96,6 +149,8 @@ def process_file_sync(file_record: dict) -> int:
                     template="(gen_random_uuid(), %s, %s, %s, NOW())",
                 )
                 cursor.execute("UPDATE files SET status = 'PROCESSED' WHERE id = %s", (file_id,))
+                if node_id:
+                    update_node_summary_in_cursor(cursor, node_id)
             conn.commit()
         except Exception:
             conn.rollback()

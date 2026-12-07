@@ -26,24 +26,36 @@ services:
     volumes:
       - ./one_tree_be:/app
       - /app/node_modules
-    command: sh -c "npx prisma migrate deploy && npm run dev"
+    command: sh -c "npx prisma migrate deploy && npx prisma generate && npm run dev"
     restart: unless-stopped
     env_file:
       - ./one_tree_be/.env
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-onetree}:${POSTGRES_PASSWORD:-onetree}@postgres:5432/${POSTGRES_DB:-onetree}?sslmode=disable
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      FILE_PROCESSOR_URL: http://services:8000
     ports:
       - "${BACKEND_PORT:-5000}:5000"
     depends_on:
       postgres:
         condition: service_healthy
+      services:
+        condition: service_started
+
   services:
     build:
       context: ./services
+    volumes:
+      - ./services:/app
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
     restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-onetree}:${POSTGRES_PASSWORD:-onetree}@postgres:5432/${POSTGRES_DB:-onetree}?sslmode=disable
     ports:
       - "${SERVICES_PORT:-5001}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres-data:

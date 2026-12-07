@@ -64,12 +64,14 @@ function syncLocalStorageNode(nodeId, updatedFields) {
 
 export default function NotesPage({ params }) {
   const { nodeId } = use(params);
+  // result: contains node and branch info
   const [result, setResult] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isToggling, setIsToggling] = useState(false);
 
   const [noteContent, setNoteContent] = useState("");
+  const [nodeSummary, setNodeSummary] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -79,6 +81,7 @@ export default function NotesPage({ params }) {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
 
+  // initially fetches the node and its files from the backend and sets the state
   useEffect(() => {
     let cancelled = false;
 
@@ -107,10 +110,12 @@ export default function NotesPage({ params }) {
 
         setResult({ branch: data.branch, node: data.node });
         setNoteContent(data.node?.content ?? "");
-        console.log("DATA", data);
+        setNodeSummary(data.node?.summary ?? "");
+
         const loadedFiles = Array.isArray(data.node?.files)
           ? data.node.files
           : [];
+
         setFiles(loadedFiles);
         setActiveFileIndex(0);
       } catch (error) {
@@ -136,6 +141,7 @@ export default function NotesPage({ params }) {
     (file) => file.status === "PENDING" || file.status === "PROCESSING",
   );
 
+  // if has pending files, poll the backend for file status updates every 3 seconds
   useEffect(() => {
     if (!hasPendingFiles) return;
 
@@ -153,12 +159,17 @@ export default function NotesPage({ params }) {
           ? data.node.files
           : [];
         setFiles(nextFiles);
+        setNodeSummary(data.node.summary ?? "");
         setResult((current) =>
           current
             ? {
-              ...current,
-              node: { ...current.node, files: nextFiles },
-            }
+                ...current,
+                node: {
+                  ...current.node,
+                  files: nextFiles,
+                  summary: data.node.summary ?? current.node.summary,
+                },
+              }
             : current,
         );
       } catch (error) {
@@ -247,6 +258,7 @@ export default function NotesPage({ params }) {
 
       setResult({ branch: savedData.branch, node: savedData.node });
       setNoteContent(savedData.node.content ?? "");
+      setNodeSummary(savedData.node.summary ?? "");
       if (Array.isArray(savedData.node.files)) {
         setFiles(savedData.node.files);
       }
@@ -502,8 +514,8 @@ export default function NotesPage({ params }) {
                             aria-label={`Select ${file.filename}`}
                             onClick={() => setActiveFileIndex(idx)}
                             className={`h-2 transition-all cursor-pointer ${idx === safeIndex
-                                ? "w-5 bg-canvas-text"
-                                : "w-2 bg-canvas-border-strong hover:bg-canvas-muted"
+                              ? "w-5 bg-canvas-text"
+                              : "w-2 bg-canvas-border-strong hover:bg-canvas-muted"
                               }`}
                           />
                         ))}
@@ -562,37 +574,50 @@ export default function NotesPage({ params }) {
                 />
               </section>
             </div>
-
-            <aside className="border border-canvas-border bg-canvas-secondary p-4 self-start">
-              <h2 className="text-xs font-bold uppercase tracking-widest">
-                Substeps
-              </h2>
-              <div className="mt-4 space-y-3">
-                {substeps.length ? (
-                  substeps.map((substep) => (
-                    <div
-                      key={substep.id}
-                      className="flex items-start gap-2 text-sm text-canvas-muted"
-                    >
-                      {substep.completed ? (
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-canvas-text" />
-                      ) : (
-                        <Circle className="mt-0.5 h-4 w-4 shrink-0 text-canvas-dim" />
-                      )}
-                      <span
-                        className={
-                          substep.completed ? "line-through opacity-70" : ""
-                        }
+            <div className="space-y-4 ">
+              <aside className="border border-canvas-border bg-canvas-secondary p-4 self-start">
+                <h2 className="text-xs font-bold uppercase tracking-widest">
+                  Substeps
+                </h2>
+                <div className="mt-4 space-y-3">
+                  {substeps.length ? (
+                    substeps.map((substep) => (
+                      <div
+                        key={substep.id}
+                        className="flex items-start gap-2 text-sm text-canvas-muted"
                       >
-                        {substep.text}
-                      </span>
-                    </div>
-                  ))
+                        {substep.completed ? (
+                          <Check className="mt-0.5 h-4 w-4 shrink-0 text-canvas-text" />
+                        ) : (
+                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-canvas-dim" />
+                        )}
+                        <span
+                          className={
+                            substep.completed ? "line-through opacity-70" : ""
+                          }
+                        >
+                          {substep.text}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-sm text-canvas-muted">No substeps yet.</p>
+                  )}
+                </div>
+              </aside>
+              <div className="border border-canvas-border bg-canvas-secondary p-4 self-start">
+                <h2 className="text-xs font-bold uppercase tracking-widest">
+                  Overview
+                </h2>
+                {!nodeSummary ? (
+                  <p className="mt-3 text-sm text-canvas-muted">No overview yet.</p>
                 ) : (
-                  <p className="text-sm text-canvas-muted">No substeps yet.</p>
+                  <p className="mt-3 max-h-96 overflow-y-auto whitespace-pre-wrap break-words text-sm text-canvas-muted">
+                    {nodeSummary}
+                  </p>
                 )}
               </div>
-            </aside>
+            </div>
           </div>
         </article>
       </div>

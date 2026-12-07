@@ -49,6 +49,10 @@ class WorkerTests(unittest.TestCase):
         mock_response = MagicMock(status_code=200, content=pdf_bytes)
 
         mock_cursor = MagicMock()
+        mock_cursor.fetchone.return_value = ("My node notes",)
+        mock_cursor.fetchall.return_value = [
+            ("file-1", "OneTree background worker test content."),
+        ]
         mock_conn = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
 
@@ -74,6 +78,15 @@ class WorkerTests(unittest.TestCase):
 
         executed_sql = [call.args[0] for call in mock_cursor.execute.call_args_list]
         self.assertTrue(any("UPDATE files SET status = 'PROCESSED'" in sql for sql in executed_sql))
+        summary_calls = [
+            call for call in mock_cursor.execute.call_args_list
+            if "UPDATE nodes SET summary" in call.args[0]
+        ]
+        self.assertEqual(len(summary_calls), 1)
+        self.assertEqual(
+            summary_calls[0].args[1][0],
+            "My node notes\n\nOneTree background worker test content.",
+        )
         mock_conn.commit.assert_called_once()
 
     def test_process_file_sync_marks_failed_on_download_error(self):

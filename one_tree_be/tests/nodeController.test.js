@@ -52,6 +52,7 @@ test("getNode returns node with files and triggers worker when PENDING files exi
       branchId: "branch-1",
       title: "Node Title",
       content: "Saved content",
+      summary: "Saved content",
       isCompleted: false,
       branch: { id: "branch-1", title: "ML" },
       files: [
@@ -156,7 +157,7 @@ test("uploadFile uploads PDF to R2, saves PENDING file, and triggers background 
   }
 });
 
-test("saveNodeData updates node content and completion state in DB", async () => {
+test("saveNodeData updates node content, summary, and completion state in DB", async () => {
   let capturedUpdateArgs = null;
 
   const restores = [
@@ -166,16 +167,24 @@ test("saveNodeData updates node content and completion state in DB", async () =>
     })),
     patchMethod(prisma.node, "findFirst", async () => ({
       id: "node-1",
+      content: "Old notes",
       completedAt: null,
       branch: { id: "branch-1" },
       files: [],
     })),
+    patchMethod(prisma.file, "findMany", async () => [
+      {
+        id: "file-1",
+        chunks: [{ content: "Chunk A " }, { content: "Chunk B" }],
+      },
+    ]),
     patchMethod(prisma.node, "update", async (args) => {
       capturedUpdateArgs = args;
       return {
         id: "node-1",
         title: "Node Title",
         content: args.data.content,
+        summary: args.data.summary,
         isCompleted: args.data.isCompleted,
         completedAt: args.data.completedAt,
         branch: { id: "branch-1", title: "ML" },
@@ -200,9 +209,14 @@ test("saveNodeData updates node content and completion state in DB", async () =>
     assert.equal(res.statusCode, 200);
     assert.equal(capturedUpdateArgs.where.id, "node-1");
     assert.equal(capturedUpdateArgs.data.content, "Updated markdown notes");
+    assert.equal(
+      capturedUpdateArgs.data.summary,
+      "Updated markdown notes\n\nChunk A Chunk B",
+    );
     assert.equal(capturedUpdateArgs.data.isCompleted, true);
     assert.ok(capturedUpdateArgs.data.completedAt instanceof Date);
     assert.equal(res.body.node.content, "Updated markdown notes");
+    assert.equal(res.body.node.summary, "Updated markdown notes\n\nChunk A Chunk B");
   } finally {
     restores.forEach((restore) => restore());
   }

@@ -42,6 +42,39 @@ function formatNodeResponse(node) {
   };
 }
 
+function buildNodeSummary(nodeContent, fileTexts) {
+  const parts = [];
+  if (typeof nodeContent === "string" && nodeContent.trim()) {
+    parts.push(nodeContent.replace(/\r\n/g, "\n").trim());
+  }
+  for (const text of fileTexts) {
+    if (typeof text === "string" && text.trim()) {
+      parts.push(text.replace(/\r\n/g, "\n").trim());
+    }
+  }
+  return parts.length > 0 ? parts.join("\n\n") : null;
+}
+
+async function computeNodeSummary(nodeId, nodeContent) {
+  const processedFiles = await prisma.file.findMany({
+    where: { nodeId, status: "PROCESSED" },
+    orderBy: { createdAt: "asc" },
+    include: {
+      chunks: {
+        orderBy: { chunkIndex: "asc" },
+        select: { content: true },
+      },
+    },
+  });
+
+  const fileTexts = processedFiles.map((file) =>
+    file.chunks.map((chunk) => chunk.content).join(""),
+  );
+
+  return buildNodeSummary(nodeContent, fileTexts);
+}
+
+// Helper function to find the node that the user is authorized to access
 async function findAuthorizedNode(nodeId, clerkUserId) {
   if (!clerkUserId) {
     return { error: { status: 401, message: "Authentication required." } };
@@ -75,12 +108,18 @@ function triggerNodeFileProcessing(nodeId) {
     return;
   }
 
-  fetch(`${processorUrl.replace(/\/$/, "")}/nodes/${nodeId}/process`, {
+  const targetUrl = `${processorUrl.replace(/\/$/, "")}/nodes/${nodeId}/process`;
+  fetch(targetUrl, {
     method: "POST",
   }).catch((error) => {
-    console.warn("Background file processor trigger failed:", error.message);
+    const detail = error?.cause?.message || error?.message || String(error);
+    console.warn(`Background file processor trigger failed (${targetUrl}): ${detail}`);
   });
 }
+
+//funtion objective:
+// 1. gets authorized nodes
+// 2. if any file status is found PENDING then trigger services
 
 async function getNode(req, res) {
   const { nodeId } = req.params;
@@ -95,12 +134,34 @@ async function getNode(req, res) {
       triggerNodeFileProcessing(nodeId);
     }
 
-    return res.status(200).json(formatNodeResponse(node));
+    let responseNode = node;
+    if (
+      !node.summary &&
+      (node.content?.trim() ||
+        node.files.some((file) => file.status === "PROCESSED"))
+    ) {
+      const summary = await computeNodeSummary(nodeId, node.content);
+      if (summary) {
+        responseNode = await prisma.node.update({
+          where: { id: nodeId },
+          data: { summary },
+          include: NODE_WITH_FILES_INCLUDE,
+        });
+      }
+    }
+
+    return res.status(200).json(formatNodeResponse(responseNode));
   } catch (error) {
     console.error("Error fetching node:", error);
     return res.status(500).json({ error: "Failed to fetch node." });
   }
 }
+
+// function objective:
+// 1. check the type
+// 2. upload file to R2
+// 3. save file to database
+// 4. trigger services
 
 async function uploadFile(req, res) {
   const { nodeId } = req.params;
@@ -114,6 +175,12 @@ async function uploadFile(req, res) {
     return res
       .status(400)
       .json({ error: "Only PDF files are supported in Phase 1." });
+  }
+
+  if (!process.env.R2_PUBLIC_URL || !process.env.R2_BUCKET_NAME) {
+    return res
+      .status(500)
+      .json({ error: "Cloud storage configuration is incomplete." });
   }
 
   try {
@@ -142,7 +209,8 @@ async function uploadFile(req, res) {
         .json({ error: "Failed to upload file to cloud storage." });
     }
 
-    const cloudUrl = `${process.env.R2_PUBLIC_URL}/${fileName}`;
+    const publicBaseUrl = process.env.R2_PUBLIC_URL.replace(/\/$/, "");
+    const cloudUrl = `${publicBaseUrl}/${encodeURIComponent(fileName)}`;
 
     const fileRecord = await prisma.file.create({
       data: {
@@ -169,6 +237,8 @@ async function uploadFile(req, res) {
   }
 }
 
+// function objective:
+// updates node title, description, window text, and normalized raw summary
 async function saveNodeData(req, res) {
   const { nodeId } = req.params;
   const { title, description, isCompleted } = req.body ?? {};
@@ -186,8 +256,15 @@ async function saveNodeData(req, res) {
 
     const updateData = {};
 
+    const nextContent =
+      rawContent !== undefined
+        ? rawContent === null
+          ? null
+          : String(rawContent)
+        : existingNode.content;
+
     if (rawContent !== undefined) {
-      updateData.content = rawContent === null ? null : String(rawContent);
+      updateData.content = nextContent;
     }
 
     if (typeof title === "string" && title.trim()) {
@@ -205,6 +282,8 @@ async function saveNodeData(req, res) {
         ? existingNode.completedAt || new Date()
         : null;
     }
+
+    updateData.summary = await computeNodeSummary(nodeId, nextContent);
 
     const updatedNode = await prisma.node.update({
       where: { id: nodeId },
