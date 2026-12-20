@@ -2,12 +2,17 @@
 import { type RefObject, useRef } from "react";
 import { ThemeToggle } from "../components/themes/ToggleWrapper";
 import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
+import ArchitectureView from "../components/notes/ArchitectureView";
+import FeaturesGrid from "../components/notes/FeaturesGrid";
+import VisualGraphDemo from "../components/notes/VisualGraphDemo";
+import { useRouter } from "next/navigation";
 
 export default function Home() {
   const demoRef = useRef<HTMLDivElement | null>(null);
   const scrollToSection = (elementRef: RefObject<HTMLDivElement | null>) => {
     elementRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+  const router = useRouter();
 
   return (
 
@@ -79,10 +84,12 @@ export default function Home() {
               <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
                 <button
                   type="button"
-                  onClick={() => scrollToSection(demoRef)}
+                  onClick={() => {
+                      router.push("/home");
+                  }}
                   className="w-full border-2 border-canvas-inverse-bg bg-canvas-inverse-bg px-6 py-3 text-xs font-bold uppercase tracking-widest text-canvas-inverse-text transition-all duration-200 hover:opacity-85 sm:w-auto"
                 >
-                  Interactive Sandbox
+                  try it out
                 </button>
                 <Show when="signed-out">
                   <SignUpButton mode="modal" forceRedirectUrl="/home">
@@ -106,11 +113,11 @@ export default function Home() {
         </main>
 
         <div ref={demoRef} className="scroll-mt-10" />
-        {/* VisualGraphDemo*/}
+        <VisualGraphDemo />
 
-        {/* FeaturesGrid */}
+        <FeaturesGrid />
 
-        {/* ArchitectureView */}
+        <ArchitectureView />
 
         <footer className="border-t border-canvas-border bg-canvas-secondary px-4 py-12 transition-colors duration-250 sm:px-6 lg:px-8">
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 md:flex-row">
@@ -130,5 +137,4 @@ export default function Home() {
       </div>
   );
 }
-
 

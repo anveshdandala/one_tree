@@ -1,73 +1,85 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 
-export async function GET(_request, { params }) {
+async function forwardToBackend(method, pathSegments, { headers = {}, body } = {}) {
   const { getToken } = await auth();
   const token = await getToken();
-  const { path } = await params; // ← await params
+  const targetPath = pathSegments.join("/");
 
-  const res = await fetch(`${process.env.API_URL}/api/${path.join("/")}`, {
-    headers: { Authorization: `Bearer ${token}` },
+  console.log(`Proxy ${method} auth:`, {
+    path: targetPath,
+    hasToken: Boolean(token),
   });
 
-  const data = await res.json();
-  return NextResponse.json(data);
+  let res;
+  try {
+    res = await fetch(`${process.env.API_URL}/api/${targetPath}`, {
+      method,
+      headers: {
+        ...headers,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...(body !== undefined ? { body } : {}),
+    });
+  } catch (error) {
+    console.error(`Proxy ${method} network error for ${targetPath}:`, error);
+    return NextResponse.json(
+      { error: "Backend service is unreachable." },
+      { status: 502 },
+    );
+  }
+
+  const rawText = await res.text();
+  if (!rawText) {
+    return NextResponse.json({}, { status: res.status });
+  }
+
+  try {
+    const data = JSON.parse(rawText);
+    return NextResponse.json(data, { status: res.status });
+  } catch {
+    console.error(`Proxy ${method} received non-JSON response (${res.status}) from ${targetPath}`);
+    return NextResponse.json(
+      {
+        error: `Backend returned non-JSON response (HTTP ${res.status}). Make sure the backend server is restarted and up to date.`,
+      },
+      { status: res.status >= 400 ? res.status : 502 },
+    );
+  }
+}
+
+export async function GET(_request, { params }) {
+  const { path } = await params;
+  return forwardToBackend("GET", path);
 }
 
 export async function POST(request, { params }) {
-  const { getToken } = await auth();
-  const token = await getToken();
-  const { path } = await params; // ← await params
+  const { path } = await params;
+  const contentType = request.headers.get("content-type") || "";
+  const body = contentType.includes("multipart/form-data")
+    ? await request.arrayBuffer()
+    : JSON.stringify(await request.json());
 
-  const body = await request.json(); // ← also fix this, was passing object not string
-
-  const res = await fetch(`${process.env.API_URL}/api/${path.join("/")}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body), // ← stringify it
+  return forwardToBackend("POST", path, {
+    headers: contentType ? { "Content-Type": contentType } : {},
+    body,
   });
-
-  const data = await res.json();
-  return NextResponse.json(data);
 }
 
 export async function PATCH(request, { params }) {
-  const { getToken } = await auth();
-  const token = await getToken();
   const { path } = await params;
-
   let body = {};
   try {
     body = await request.json();
   } catch {}
 
-  const res = await fetch(`${process.env.API_URL}/api/${path.join("/")}`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
+  return forwardToBackend("PATCH", path, {
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-
-  const data = await res.json();
-  return NextResponse.json(data);
 }
 
 export async function DELETE(_request, { params }) {
-  const { getToken } = await auth();
-  const token = await getToken();
   const { path } = await params;
-
-  const res = await fetch(`${process.env.API_URL}/api/${path.join("/")}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-
-  const data = await res.json();
-  return NextResponse.json(data);
+  return forwardToBackend("DELETE", path);
 }
-

@@ -15,15 +15,55 @@ export default async function HomePage() {
   //   use auth() if we only need userId
   const token = await getToken(); // Clerk JWT
 
-  const syncResponse = await fetch(`${process.env.API_URL}/api/users/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-  });
+  const syncUrl = `${process.env.API_URL}/api/users/sync`;
+  let syncResponse;
+
+  try {
+    syncResponse = await fetch(syncUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      cache: "no-store",
+    });
+  } catch (error) {
+    console.error("User sync request failed", {
+      url: syncUrl,
+      cause: error instanceof Error ? error.cause : undefined,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    throw new Error(
+      `Could not reach the backend at ${syncUrl}. Check that it is running and that API_URL is correct.`,
+      { cause: error },
+    );
+  }
+
+  const syncBody = await syncResponse.text();
   console.log("Sync response status:", syncResponse.status);
-  const syncData = await syncResponse.json();
+
+  if (!syncResponse.ok) {
+    console.error("User sync returned an error", {
+      url: syncUrl,
+      status: syncResponse.status,
+      body: syncBody,
+    });
+    throw new Error(`User sync failed with HTTP ${syncResponse.status}`);
+  }
+
+  let syncData;
+  try {
+    syncData = JSON.parse(syncBody);
+  } catch (error) {
+    console.error("User sync returned invalid JSON", {
+      url: syncUrl,
+      status: syncResponse.status,
+      body: syncBody,
+      cause: error,
+    });
+    throw new Error("User sync returned invalid JSON", { cause: error });
+  }
+
   console.log("local user id:", syncData.id);
   return (
     <div className="min-h-screen bg-canvas-bg font-sans text-canvas-text selection:bg-canvas-text/10 selection:text-canvas-text transition-colors duration-250">

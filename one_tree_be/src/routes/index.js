@@ -12,7 +12,7 @@ router.get("/hello", (req, res) => {
 });
 
 router.post("/users/sync", requireAuth, syncUser);
-router.use("/branches", requireAuth, branchRoutes);
+router.use("/branches", branchRoutes);
 router.use("/edges", requireAuth, edgeRoutes);
 router.use("/graph", requireAuth, graphRoutes);
 export default router;

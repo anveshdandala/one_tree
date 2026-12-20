@@ -15,8 +15,7 @@ datasource db {
 // USER
 // clerkId  → Clerk's external id (lookup key)
 // id       → your internal UUID (used everywhere else)
-// ============================================================
-
+// =========================================================
 model User {
   id          String   @id @default(uuid())
   clerkId     String   @unique
@@ -68,7 +67,7 @@ model Node {
   title       String
   description String?     // short explanation shown on graph
   content     String?     // full markdown canvas (the node workspace)
-
+  summary     String?     // combined data of files and content of the node
   isCompleted Boolean     @default(false)
   completedAt DateTime?
 
@@ -87,6 +86,7 @@ model Node {
 
   resources   Resource[]
   tags        NodeTag[]
+  files       File[]
 
   @@map("nodes")
 }
@@ -170,4 +170,48 @@ model NodeTag {
 
   @@id([nodeId, tagId])
   @@map("node_tags")
+}
+// Add this enum if you haven't yet
+enum FileStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+model File {
+  id          String     @id @default(uuid())
+  nodeId      String
+  node        Node       @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  filename    String
+  cloudUrl    String     // R2 / S3 public or signed URL
+  mimeType    String
+  sizeBytes   Int?
+
+  status      FileStatus @default(PENDING)
+  chunks      Chunk[]    // Relation to text chunks
+
+  createdAt   DateTime   @default(now())
+
+  @@map("files")
+}
+
+// ============================================================
+// CHUNK (Phase 1: Store text chunks | Phase 2: Add vector embeddings)
+// ============================================================
+model Chunk {
+  id          String   @id @default(uuid())
+  fileId      String
+  file        File     @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  chunkIndex  Int      // Order of the chunk in the document (0, 1, 2...)
+  content     String   // Raw text content (approx 512 tokens)
+  
+  // To use pgvector later, you can run a raw SQL migration to add:
+  // embedding vector(1538) or similar depending on your model
+  
+  createdAt   DateTime @default(now())
+
+  @@map("chunks")
 }

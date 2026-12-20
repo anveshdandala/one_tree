@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, use } from "react";
 import Link from "next/link";
 import { Plus, X, ExternalLink, CheckCircle2, Circle } from "lucide-react";
 import {
@@ -222,11 +222,7 @@ function convertBranchesToFlow(branches = []) {
 
   return { flowNodes, flowEdges };
 }
-
-function openNote(node) {
-  const router = useRouter();
-  router.push(`/home/notes/${node.id}`);
-}
+  
 
 export default function HomePageContent({ branches = [] }) {
   const [isAddBranchOpen, setIsAddBranchOpen] = useState(false);
@@ -239,9 +235,16 @@ export default function HomePageContent({ branches = [] }) {
     color: ACCENT_COLORS[0],
     icon: "",
   });
-
+  const router = useRouter();
   const { user } = useUser();
   console.log('clerk sent user data', user);
+
+  useEffect(() => {
+    window.localStorage.setItem("onetree-branches", JSON.stringify(branchList));
+  }, [branchList]);
+//   function openNote(node) {
+//   router.push(`/home/notes/${node.id}`);
+// }
 
   // Sub-node creation state
   const [nodeDraft, setNodeDraft] = useState({
@@ -258,6 +261,19 @@ export default function HomePageContent({ branches = [] }) {
     () => convertBranchesToFlow(branchList),
     [branchList],
   );
+  const onNodeClick = useCallback((event, node) => {
+    setSelectedNode(node.data.node);
+  }, []);
+
+  const openNote = useCallback((node) => {
+    router.push(`/home/notes/${node.id}`);
+  }, [router]);
+
+  useEffect(() => {
+    if (selectedNode) {
+      openNote(selectedNode);
+    }
+  }, [selectedNode, openNote]);
 
   const [nodes, setNodes] = useState(initialFlow.flowNodes);
   const [edges, setEdges] = useState(initialFlow.flowEdges);
@@ -427,7 +443,30 @@ export default function HomePageContent({ branches = [] }) {
     setIsCreatingNode(true);
 
     try {
-      const res = await fetch(`/api/branches/${nodeDraft.branchId}/nodes`, {
+      let branchId = nodeDraft.branchId;
+
+      if (branchId === "starter-branch") {
+        const branchRes = await fetch("/api/branches", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: "Core Pathway",
+            description: "Your first learning pathway",
+            objective: "Starter Branch",
+            color: "#3b82f6",
+          }),
+        });
+
+        if (!branchRes.ok) {
+          const error = await branchRes.json().catch(() => null);
+          throw new Error(error?.error || "Failed to create starter branch.");
+        }
+
+        const createdBranch = await branchRes.json();
+        branchId = createdBranch.id;
+      }
+
+      const res = await fetch(`/api/branches/${branchId}/nodes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -436,22 +475,21 @@ export default function HomePageContent({ branches = [] }) {
         }),
       });
 
-      const newNode = res.ok
-        ? await res.json()
-        : {
-          id: `temp-${Date.now()}`,
-          branchId: nodeDraft.branchId,
-          title,
-          description: nodeDraft.description.trim(),
-          isCompleted: false,
-        };
+      if (!res.ok) {
+        const error = await res.json().catch(() => null);
+        throw new Error(error?.error || "Failed to create sub-node.");
+      }
+
+      const newNode = await res.json();
 
       // Append new node to that branch in branchList
       setBranchList((prevBranches) =>
         prevBranches.map((b) => {
-          if (b.id === nodeDraft.branchId) {
+          if (b.id === branchId || b.id === "starter-branch") {
             return {
-              ...b,
+              ...(b.id === "starter-branch"
+                ? { id: branchId, title: b.title, description: b.description, objective: b.objective, color: b.color }
+                : b),
               nodes: [...(b.nodes || []), newNode],
             };
           }
